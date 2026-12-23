@@ -10,7 +10,6 @@ import org.bukkit.command.Command;
 import org.bukkit.command.CommandSender;
 import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.configuration.file.YamlConfiguration;
-import org.bukkit.entity.Display;
 import org.bukkit.entity.Player;
 import org.bukkit.entity.TextDisplay;
 import org.bukkit.event.EventHandler;
@@ -54,7 +53,7 @@ public final class Skrzynki extends JavaPlugin implements Listener {
         Prompt(String c, int s) { crate = c; slot = s; }
     }
     static final class Crate {
-        String name, holo, gui; // gui = kolor podglądu, null = zwykła skrzynia
+        String name, holo, gui, holoColor; // holo = własny napis, null = nazwa // gui = kolor podglądu, null = zwykła skrzynia
         final List<String> blocks = new ArrayList<>();
         final List<Reward> rewards = new ArrayList<>();
     }
@@ -62,17 +61,20 @@ public final class Skrzynki extends JavaPlugin implements Listener {
 
     static final class Menu implements InventoryHolder {
         Inventory inv;
+        Crate crate; int page; boolean mass; // crate == null: trwa animacja
         @Override public Inventory getInventory() { return inv; }
     }
 
     private static final net.kyori.adventure.key.Key GUI_FONT = net.kyori.adventure.key.Key.key("skrzynki", "gui");
 
-    private final Map<String, Crate> crates = new LinkedHashMap<>();
+    final Map<String, Crate> crates = new LinkedHashMap<>();
     final Map<String, Key> keys = new LinkedHashMap<>();
     private final Map<String, TextDisplay> holograms = new HashMap<>();
     private final Map<UUID, Prompt> prompts = new HashMap<>();
     private NamespacedKey keyTag, chanceTag;
+    private final Hologram hologram = new Hologram(this);
     private final Opisy opisy = new Opisy(this);
+    private final Otwieranie otwieranie = new Otwieranie(this);
 
     @Override
     public void onEnable() {
@@ -80,6 +82,8 @@ public final class Skrzynki extends JavaPlugin implements Listener {
         chanceTag = new NamespacedKey(this, "chance");
         load();
         getServer().getPluginManager().registerEvents(opisy, this);
+        getServer().getPluginManager().registerEvents(hologram, this);
+        getServer().getPluginManager().registerEvents(otwieranie, this);
         getServer().getPluginManager().registerEvents(this, this);
         crates.values().forEach(this::refreshHolograms);
     }
@@ -87,6 +91,8 @@ public final class Skrzynki extends JavaPlugin implements Listener {
     @Override
     public void onDisable() {
         opisy.shutdown();
+        hologram.shutdown();
+        otwieranie.shutdown();
         for (Player p : Bukkit.getOnlinePlayers()) {
             Inventory top = p.getOpenInventory().getTopInventory();
             if (top.getHolder() instanceof Editor ed) { saveEditor(ed); p.closeInventory(); strip(p); }
@@ -117,10 +123,15 @@ public final class Skrzynki extends JavaPlugin implements Listener {
             case "klucz", "klucze" -> createKey(s, a);
             case "skrzynka" -> createCrate(s, a);
             case "hologram" -> {
-                Crate c = a.size() < 2 ? null : crates.get(id(a.get(0)));
-                if (c == null) { msg(s, "&cUżycie: /create hologram <skrzynka> <napis>"); break; }
-                c.holo = String.join(" ", a.subList(1, a.size()));
-                save(); refreshHolograms(c); msg(s, "&aZmieniono hologram.");
+                Crate c = a.isEmpty() ? null : crates.get(id(a.get(0)));
+                String option = a.size() > 1 ? a.get(1).toLowerCase(Locale.ROOT) : null;
+                if (c == null || !(s instanceof Player p)) { msg(s, "&cUżycie w grze: /create hologram <skrzynka> [kolor]"); break; }
+                if (option == null) hologram.openPicker(p, c);
+                else if (option.equals("napis")) {
+                    c.holo = a.size() > 2 ? String.join(" ", a.subList(2, a.size())) : null;
+                    save(); refreshHolograms(c); msg(s, "&aZmieniono napis hologramu.");
+                } else if (Hologram.STYLES.containsKey(option)) hologram.setColor(p, c, option);
+                else msg(s, "&7Kolory: " + String.join(", ", Hologram.STYLES.keySet()));
             }
             case "podglad" -> createPreview(s, a);
             case "opis" -> {
@@ -187,7 +198,8 @@ public final class Skrzynki extends JavaPlugin implements Listener {
                 "usunitem <skrzynka> <numer>",
                 "daj <gracz> <klucz> [ilość]",
                 "podglad <skrzynka> <kolor>",
-                "hologram <skrzynka> <napis>",
+                "hologram <skrzynka> [kolor]",
+                "hologram <skrzynka> napis <tekst>",
                 "usun <skrzynka|klucz> <nazwa>",
                 "opis <nazwa klucza>",
                 "lista"}) msg(s, "&e/create " + line);
@@ -196,7 +208,6 @@ public final class Skrzynki extends JavaPlugin implements Listener {
     private Crate newCrate(String name) {
         Crate n = new Crate();
         n.name = name;
-        n.holo = "&6&lSkrzynka " + name + "|&7LPM - podgląd";
         return n;
     }
 
@@ -209,7 +220,7 @@ public final class Skrzynki extends JavaPlugin implements Listener {
         }
         Crate c = crates.computeIfAbsent(id(a.get(0)), k -> newCrate(a.get(0)));
         c.gui = color;
-        save();
+        save(); refreshHolograms(c);
         msg(s, "&aUstawiono podgląd " + c.name + " (" + color + ").");
         if (s instanceof Player p) preview(p, c);
     }
@@ -254,6 +265,7 @@ public final class Skrzynki extends JavaPlugin implements Listener {
         String first = args[0].toLowerCase(Locale.ROOT);
         if (args.length == 1) out.addAll(List.of("skrzynka", "klucz", "item", "usunitem", "daj", "podglad", "opis", "hologram", "usun", "lista"));
         else if (args.length == 2 && List.of("item", "usunitem", "podglad", "hologram").contains(first)) crates.values().forEach(c -> out.add(c.name));
+        else if (args.length == 3 && first.equals("hologram")) { out.addAll(Hologram.STYLES.keySet()); out.add("napis"); }
         else if (args.length == 2 && first.equals("opis")) keys.values().forEach(k -> out.add(k.name()));
         else if (args.length == 2 && first.equals("daj")) Bukkit.getOnlinePlayers().forEach(p -> out.add(p.getName()));
         else if (args.length == 2 && first.equals("usun")) out.addAll(List.of("skrzynka", "klucz"));
@@ -299,35 +311,17 @@ public final class Skrzynki extends JavaPlugin implements Listener {
         if (e.getAction() == Action.LEFT_CLICK_BLOCK) preview(e.getPlayer(), c);
     }
 
-    private void give(Player p, ItemStack item) {
+    void give(Player p, ItemStack item) {
         if (p.isDead()) { p.getWorld().dropItem(p.getLocation(), item); return; }
         p.getInventory().addItem(item).values().forEach(left -> p.getWorld().dropItem(p.getLocation(), left));
     }
 
-    private void preview(Player p, Crate c) {
-        Menu menu = new Menu();
-        menu.inv = Bukkit.createInventory(menu, 54, previewTitle(c));
-        double total = c.rewards.stream().mapToDouble(r -> r.chance).sum();
-        for (int i = 0; i < c.rewards.size() && i < 54; i++) {
-            ItemStack item = c.rewards.get(i).item.clone();
-            ItemMeta m = item.getItemMeta();
-            List<Component> lore = m.lore() == null ? new ArrayList<>() : new ArrayList<>(m.lore());
-            lore.add(text("&7Nr " + (i + 1) + ", szansa: &e" + percent(c.rewards.get(i).chance / total * 100) + "%"));
-            m.lore(lore);
-            item.setItemMeta(m);
-            menu.inv.setItem(c.rewards.get(i).slot, item);
-        }
-        p.openInventory(menu.inv);
-    }
+    private void preview(Player p, Crate c) { otwieranie.preview(p, c, 0); }
 
     @EventHandler public void onClick(InventoryClickEvent e) { if (e.getView().getTopInventory().getHolder() instanceof Menu) e.setCancelled(true); }
     @EventHandler public void onDrag(InventoryDragEvent e) { if (e.getView().getTopInventory().getHolder() instanceof Menu) e.setCancelled(true); }
 
     /** Tło GUI to obrazek z paczki tekstur wstawiony w tytuł, na nim nazwa skrzynki. */
-    private Component previewTitle(Crate c) {
-        return c.gui == null ? text("&8Podgląd: " + c.name) : framedTitle(c.gui, c.name);
-    }
-
     Component framedTitle(String colorName, String title) {
         int color = GUI_COLORS.indexOf(colorName);
         if (color < 0) return text("&8" + title);
@@ -536,7 +530,7 @@ public final class Skrzynki extends JavaPlugin implements Listener {
             }
     }
 
-    private void refreshHolograms(Crate c) { c.blocks.forEach(s -> spawnHologram(c, s)); }
+    void refreshHolograms(Crate c) { c.blocks.forEach(s -> spawnHologram(c, s)); }
 
     private void removeHologram(String s) {
         TextDisplay old = holograms.remove(s);
@@ -550,11 +544,7 @@ public final class Skrzynki extends JavaPlugin implements Listener {
         if (w == null) return;
         int x = Integer.parseInt(p[1]), y = Integer.parseInt(p[2]), z = Integer.parseInt(p[3]);
         if (!w.isChunkLoaded(x >> 4, z >> 4)) return;
-        holograms.put(s, w.spawn(new Location(w, x + 0.5, y + 1.25, z + 0.5), TextDisplay.class, d -> {
-            d.text(text(c.holo.replace("|", "\n")));
-            d.setBillboard(Display.Billboard.CENTER);
-            d.setPersistent(false);
-        }));
+        holograms.put(s, w.spawn(new Location(w, x + 0.5, y + 1.2, z + 0.5), TextDisplay.class, d -> Hologram.style(d, c)));
     }
 
     // ---------- dane ----------
@@ -562,8 +552,8 @@ public final class Skrzynki extends JavaPlugin implements Listener {
     static Component text(String s) {
         return LegacyComponentSerializer.legacyAmpersand().deserialize(s).decorationIfAbsent(TextDecoration.ITALIC, TextDecoration.State.FALSE);
     }
-    private static void msg(CommandSender s, String m) { s.sendMessage(text(m)); }
-    private static String id(String s) { return s.toLowerCase(Locale.ROOT); }
+    static void msg(CommandSender s, String m) { s.sendMessage(text(m)); }
+    static String id(String s) { return s.toLowerCase(Locale.ROOT); }
     private static boolean valid(String s) { return s.matches("[\\p{L}\\p{N}_-]{1,32}"); }
     private static String loc(Block b) { return b.getWorld().getName() + ";" + b.getX() + ";" + b.getY() + ";" + b.getZ(); }
     private static double number(String s) {
@@ -572,7 +562,7 @@ public final class Skrzynki extends JavaPlugin implements Listener {
             return Double.isFinite(d) ? d : -1;
         } catch (NumberFormatException e) { return -1; }
     }
-    private static String percent(double d) {
+    static String percent(double d) {
         return new java.math.BigDecimal(d).round(new java.math.MathContext(6)).stripTrailingZeros().toPlainString();
     }
     private Crate crateAt(Block b) {
@@ -588,9 +578,10 @@ public final class Skrzynki extends JavaPlugin implements Listener {
             ConfigurationSection x = cs.getConfigurationSection(k);
             Crate c = new Crate();
             c.name = x.getString("name", k);
-            c.holo = x.getString("holo", k);
+            c.holo = x.getString("holo");
+            if (c.holo != null && c.holo.startsWith("&6&lSkrzynka ")) c.holo = null; // stary domyślny napis
+            c.holoColor = x.getString("holoColor");
             c.gui = x.getString("gui");
-            c.holo = c.holo.replace("&7PPM - otwórz &8| ", ""); // stary napis
             c.blocks.addAll(x.getStringList("blocks"));
             ConfigurationSection rs = x.getConfigurationSection("rewards");
             if (rs != null) for (String n : rs.getKeys(false)) {
@@ -612,6 +603,7 @@ public final class Skrzynki extends JavaPlugin implements Listener {
             String base = "crates." + k + ".";
             y.set(base + "name", c.name);
             y.set(base + "holo", c.holo);
+            y.set(base + "holoColor", c.holoColor);
             y.set(base + "gui", c.gui);
             y.set(base + "blocks", c.blocks);
             for (int i = 0; i < c.rewards.size(); i++) {

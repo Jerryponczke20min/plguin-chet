@@ -106,7 +106,7 @@ final class Opisy implements Listener {
         InventoryHolder h = e.getInventory().getHolder();
         if (h instanceof Editor || h instanceof Picker) return;
         refresh(e.getPlayer().getInventory());
-        if (!(h instanceof Skrzynki.Editor)) refresh(e.getInventory()); // edytor dropu trzyma procenty w itemach
+        if (!(h instanceof Skrzynki.Editor) && !(h instanceof Skrzynki.Menu)) refresh(e.getInventory()); // edytor dropu trzyma procenty w itemach
     }
 
     // ---------- GUI ----------
