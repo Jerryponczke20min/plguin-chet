@@ -1,0 +1,10 @@
+name: Skrzynki
+version: 1.0.0
+main: pl.skrzynki.Skrzynki
+api-version: '1.21'
+commands:
+  create:
+    description: Skrzynki i klucze
+permissions:
+  skrzynki.admin:
+    default: op
