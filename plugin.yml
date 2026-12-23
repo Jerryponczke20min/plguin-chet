@@ -1,0 +1,13 @@
+name: Skrzynki
+version: 1.0.0
+main: pl.skrzynki.Skrzynki
+api-version: '1.21'
+commands:
+  skrzynka:
+    description: Edytor dropu
+  create:
+    description: Skrzynki i klucze
+    aliases: [creat]
+permissions:
+  skrzynki.admin:
+    default: op
