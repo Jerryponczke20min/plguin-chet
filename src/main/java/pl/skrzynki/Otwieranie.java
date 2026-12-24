@@ -21,6 +21,7 @@ import org.bukkit.scheduler.BukkitRunnable;
 import java.time.Duration;
 import java.util.*;
 import java.util.concurrent.ThreadLocalRandom;
+import java.util.function.IntConsumer;
 
 /** Podgląd z przyciskami, otwieranie pojedyncze i masowe. */
 final class Otwieranie implements Listener {
@@ -68,8 +69,10 @@ final class Otwieranie implements Listener {
         return item;
     }
 
-    private static ItemStack marker() {
-        ItemStack item = new ItemStack(Material.LIME_STAINED_GLASS_PANE);
+    private static ItemStack marker() { return marker(Material.LIME_STAINED_GLASS_PANE); }
+
+    private static ItemStack marker(Material type) {
+        ItemStack item = new ItemStack(type);
         ItemMeta m = item.getItemMeta();
         m.setHideTooltip(true);
         item.setItemMeta(m);
@@ -182,7 +185,8 @@ final class Otwieranie implements Listener {
         for (int i = 0; i < amount; i++) won.add(roll(c));
         pending.put(p.getUniqueId(), won);
         if (!animated) finish(p);
-        else animate(p, c, won);
+        else if (amount == 1) animate(p, c, won);
+        else animateMass(p, c, won);
     }
 
     private ItemStack roll(Skrzynki.Crate c) {
@@ -194,30 +198,65 @@ final class Otwieranie implements Listener {
         return c.rewards.get(c.rewards.size() - 1).item.clone();
     }
 
-    /** Jedna skrzynka: poziomy pasek. Kilka: osobny pionowy bęben dla każdej. */
+    /** Jedna skrzynka: poziomy pasek. */
     private void animate(Player p, Skrzynki.Crate c, List<ItemStack> won) {
         Skrzynki.Menu menu = menu(c);
         Inventory inv = menu.inv;
-        boolean single = won.size() == 1;
-        int[] cols = columns(won.size());
-        List<List<ItemStack>> reels = new ArrayList<>();
-        int[] stops = new int[won.size()];
-        for (int i = 0; i < won.size(); i++) {
-            stops[i] = single ? 30 : 20 + 3 * i;
-            List<ItemStack> reel = new ArrayList<>();
-            for (int n = 0; n < stops[i] + (single ? 9 : 5); n++) reel.add(roll(c));
-            reel.set(stops[i] + (single ? 4 : 2), won.get(i).clone()); // to zatrzyma się na środku
-            reels.add(reel);
-        }
-        if (single) {
-            inv.setItem(13, marker());
-            inv.setItem(31, marker());
-        } else {
-            for (int col = 0; col < 9; col++) inv.setItem(18 + col, marker());
-            for (int col : cols) inv.setItem(45 + col, marker());
+        List<ItemStack> reel = new ArrayList<>();
+        for (int n = 0; n < 39; n++) reel.add(roll(c));
+        reel.set(34, won.get(0).clone()); // to zatrzyma się na środku
+        inv.setItem(13, marker());
+        inv.setItem(31, marker());
+        p.openInventory(inv);
+        spin(p, won, 30, step -> {
+            for (int i = 0; i < 9; i++) inv.setItem(18 + i, reel.get(step + i));
+        });
+    }
+
+    /**
+     * Masowe: każda skrzynka ma osobne pole z odstępem - numer na górze,
+     * przedmiot w środku, pod spodem żółte (losuje) albo zielone (wygrana) szkło.
+     */
+    private void animateMass(Player p, Skrzynki.Crate c, List<ItemStack> won) {
+        Skrzynki.Menu menu = menu(c);
+        Inventory inv = menu.inv;
+        int n = won.size();
+        int first = n <= 4 ? n : (n + 1) / 2;
+        int[] slots = new int[n]; // slot przedmiotu każdej skrzynki
+        int[] stops = new int[n];
+        for (int i = 0; i < n; i++) {
+            int group = i < first ? 0 : 1;
+            int inGroup = group == 0 ? first : n - first;
+            int index = i - (group == 0 ? 0 : first);
+            int col = inGroup == 4 ? 1 + 2 * index : inGroup == 3 ? 2 + 2 * index : inGroup == 2 ? 2 + 4 * index : 4;
+            int row = n <= 4 ? 2 : 1 + 3 * group;
+            slots[i] = row * 9 + col;
+            stops[i] = 20 + 4 * i;
+            inv.setItem(slots[i] - 9, button(Material.CHEST, i + 1, "Skrzynka " + (i + 1), NamedTextColor.GOLD, "Losowanie..."));
+            inv.setItem(slots[i] + 9, marker(Material.YELLOW_STAINED_GLASS_PANE));
         }
         p.openInventory(inv);
-        int last = stops[stops.length - 1];
+        spin(p, won, stops[n - 1], step -> {
+            for (int i = 0; i < n; i++) {
+                if (step < stops[i]) inv.setItem(slots[i], roll(c));
+                else if (step == stops[i]) {
+                    ItemStack item = won.get(i);
+                    inv.setItem(slots[i], item.clone());
+                    inv.setItem(slots[i] + 9, marker());
+                    ItemStack label = button(Material.CHEST, i + 1, "Skrzynka " + (i + 1) + " - wygrana:", NamedTextColor.GREEN, "");
+                    ItemMeta m = label.getItemMeta();
+                    m.lore(List.of(name(item).append(Component.text(" x" + item.getAmount(), NamedTextColor.GRAY))
+                            .decorationIfAbsent(TextDecoration.ITALIC, TextDecoration.State.FALSE)));
+                    label.setItemMeta(m);
+                    inv.setItem(slots[i] - 9, label);
+                    p.playSound(p.getLocation(), Sound.ENTITY_EXPERIENCE_ORB_PICKUP, 0.7f, 1f);
+                }
+            }
+        });
+    }
+
+    /** Wspólny zegar losowania: coraz wolniej, na końcu wydaje nagrody. */
+    private void spin(Player p, List<ItemStack> won, int last, IntConsumer frame) {
         new BukkitRunnable() {
             int step = 0, wait = 0, end = 0;
             @Override public void run() {
@@ -227,30 +266,28 @@ final class Otwieranie implements Listener {
                     if (++end >= 20) { finish(p); cancel(); }
                     return;
                 }
-                if (single) {
-                    for (int i = 0; i < 9; i++) inv.setItem(18 + i, reels.get(0).get(step + i));
-                } else {
-                    for (int r = 0; r < reels.size(); r++) {
-                        if (step > stops[r]) continue;
-                        for (int row = 0; row < 5; row++) inv.setItem(row * 9 + cols[r], reels.get(r).get(step + row));
-                    }
-                }
+                frame.accept(step);
                 p.playSound(p.getLocation(), Sound.UI_BUTTON_CLICK, 0.4f, 1.5f);
-                wait = step / 8;
+                wait = step / 10;
                 step++;
             }
         }.runTaskTimer(plugin, 0L, 1L);
     }
 
+    private static Component name(ItemStack item) {
+        return item.hasItemMeta() && item.getItemMeta().hasDisplayName()
+                ? item.getItemMeta().displayName()
+                : Component.translatable(item.getType().translationKey());
+    }
+
     private void finish(Player p) {
         List<ItemStack> won = pending.remove(p.getUniqueId());
         if (won == null) return;
-        for (ItemStack item : won) {
-            Component name = item.hasItemMeta() && item.getItemMeta().hasDisplayName()
-                    ? item.getItemMeta().displayName()
-                    : Component.translatable(item.getType().translationKey());
-            p.sendMessage(Component.text("Wylosowałeś: ", NamedTextColor.GREEN)
-                    .append(name).append(Component.text(" x" + item.getAmount(), NamedTextColor.GRAY)));
+        for (int i = 0; i < won.size(); i++) {
+            ItemStack item = won.get(i);
+            String label = won.size() == 1 ? "Wylosowałeś: " : "Skrzynka " + (i + 1) + ": ";
+            p.sendMessage(Component.text(label, NamedTextColor.GREEN)
+                    .append(name(item)).append(Component.text(" x" + item.getAmount(), NamedTextColor.GRAY)));
             plugin.give(p, item);
         }
         p.playSound(p.getLocation(), Sound.ENTITY_PLAYER_LEVELUP, 1f, 1f);
