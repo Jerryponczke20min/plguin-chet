@@ -97,7 +97,7 @@ final class Otwieranie implements Listener {
             item.setItemMeta(m);
             menu.inv.setItem(slots.get(i), item);
         }
-        String hint = "Kliknij prawym przyciskiem myszy, aby otworzyć";
+        String hint = "Kliknij, aby otworzyć";
         ItemStack animated = button(Material.GREEN_BANNER, 1, "Otwórz z animacją", NamedTextColor.GREEN, hint);
         ItemStack instant = button(Material.PURPLE_BANNER, 1, "Otwórz bez animacji", NamedTextColor.LIGHT_PURPLE, hint);
         menu.inv.setItem(46, animated);
@@ -118,7 +118,7 @@ final class Otwieranie implements Listener {
         for (int n = 2; n <= MAX_MASS; n++)
             menu.inv.setItem(18 + cols[n - 2], button(Material.CHEST_MINECART, n,
                     "Otwórz " + n + (n < 5 ? " skrzynki" : " skrzynek"), NamedTextColor.GOLD,
-                    "Kliknij prawym przyciskiem myszy, aby otworzyć"));
+                    "Kliknij, aby otworzyć"));
         menu.inv.setItem(49, button(Material.ARROW, 1, "Wróć", NamedTextColor.YELLOW, "Kliknij"));
         p.openInventory(menu.inv);
     }
@@ -131,19 +131,19 @@ final class Otwieranie implements Listener {
         Skrzynki.Crate c = menu.crate;
         int slot = e.getRawSlot();
         if (c == null || slot < 0 || slot >= 54 || e.getCurrentItem() == null) return; // animacja nie ma przycisków
-        boolean right = e.isRightClick();
+        boolean click = e.isLeftClick() || e.isRightClick();
         Runnable action = null;
         if (menu.mass) {
             if (slot == 49) action = () -> preview(p, c, 0);
-            else if (right && slot / 9 == 2) {
+            else if (click && slot / 9 == 2) {
                 int amount = e.getCurrentItem().getAmount();
                 action = () -> open(p, c, amount, true);
             }
         } else if (slot == 45) action = () -> preview(p, c, menu.page - 1);
         else if (slot == 53) action = () -> preview(p, c, menu.page + 1);
-        else if (right && (slot == 46 || slot == 47)) action = () -> open(p, c, 1, true);
-        else if (right && slot == 49) action = () -> massMenu(p, c);
-        else if (right && (slot == 51 || slot == 52)) action = () -> open(p, c, 1, false);
+        else if (click && (slot == 46 || slot == 47)) action = () -> open(p, c, 1, true);
+        else if (click && slot == 49) action = () -> massMenu(p, c);
+        else if (click && (slot == 51 || slot == 52)) action = () -> open(p, c, 1, false);
         if (action != null) Bukkit.getScheduler().runTask(plugin, action);
     }
 
