@@ -307,8 +307,14 @@ public final class Skrzynki extends JavaPlugin implements Listener {
         if (c == null) return;
         e.setCancelled(true);
         if (e.getHand() != EquipmentSlot.HAND) return;
-        // PPM celowo nic nie robi: otwieranie usunięte
-        if (e.getAction() == Action.LEFT_CLICK_BLOCK) preview(e.getPlayer(), c);
+        Player p = e.getPlayer();
+        if (e.getAction() == Action.LEFT_CLICK_BLOCK) preview(p, c);
+        else if (e.getAction() == Action.RIGHT_CLICK_BLOCK) {
+            Key k = keyOf(p.getInventory().getItemInMainHand());
+            if (k == null) p.sendActionBar(text("&7Weź klucz do ręki i kliknij PPM albo kliknij LPM, aby zobaczyć drop."));
+            else if (!k.crate().equals(id(c.name))) p.sendActionBar(text("&cTen klucz nie pasuje do tej skrzynki."));
+            else otwieranie.open(p, c, 1, true);
+        }
     }
 
     void give(Player p, ItemStack item) {

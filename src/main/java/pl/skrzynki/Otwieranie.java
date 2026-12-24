@@ -154,7 +154,7 @@ final class Otwieranie implements Listener {
         return k != null && k.crate().equals(Skrzynki.id(c.name));
     }
 
-    private void open(Player p, Skrzynki.Crate c, int amount, boolean animated) {
+    void open(Player p, Skrzynki.Crate c, int amount, boolean animated) {
         if (!p.isOnline() || plugin.crates.get(Skrzynki.id(c.name)) != c) { p.closeInventory(); return; }
         if (pending.containsKey(p.getUniqueId())) { Skrzynki.msg(p, "&cPoczekaj na koniec losowania."); return; }
         if (c.rewards.isEmpty()) { Skrzynki.msg(p, "&cTa skrzynka jest pusta."); return; }
